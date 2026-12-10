@@ -5,6 +5,26 @@ This file records notable changes to Iridium.
 
 ---
 
+## [26.12.11] - 2026-12-11
+
+### 新增 / Added
+- 定时 Tips：按间隔向全服广播提示，支持本地与云端两种来源
+- Scheduled tips: broadcast a tip to everyone on a timer, from local or cloud source
+
+### 说明 / Details
+- 配置项（`iridium.yml`）：`tips_enabled`、`tips_interval_seconds`、`tips_source`、`tips_cache_size`、`tips_cloud_url`、`tips_prefix`、`tips_ignore_prefixes`
+- 默认启用、间隔 5 分钟、云端来源、加载时缓存 40 条
+- 发送前通过 **OnlinePlayerAPI** 检查在线玩家，忽略 `tips_ignore_prefixes`（默认 `bot` 开头）的玩家；无真实玩家则跳过（新增依赖 `online_player_api >= 1.2.0`）
+- 本地 Tips 单独存放在数据目录 `tips.yml`（首次加载自动生成，可编辑）
+- 云端 Tips 只在插件加载时请求一次并缓存，之后复用缓存直到重载；每次重载随机不同
+- 云端单次返回有上限（约 20 条），加载时多次请求去重凑满缓存；失败回退本地/内置
+- 新增 `!!tips`（状态）与 `!!tips now`（立即发送），需权限等级 2
+- New config keys `tips_*`; local `tips.yml`; cloud tips requested once at load then cached; per-reload randomness
+- Pre-send online-player check via **OnlinePlayerAPI**, ignoring `tips_ignore_prefixes` (default `bot`); new dependency `online_player_api >= 1.2.0`
+- New commands `!!tips` (status) and `!!tips now` (send one), permission level 2
+
+---
+
 ## [26.9.14] - 2026-09-14
 
 ### 修复 / Fixed

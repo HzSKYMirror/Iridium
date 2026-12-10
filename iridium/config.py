@@ -43,6 +43,23 @@ class Config(Serializable):
 		"§7官网: {link:§b点击打开官网|https://www.skymirror.top}",
 		"§7QQ群: {link:§f985402607|https://skymirror.top/qq}",
 	]
+	# 是否定时向全服输出 Tips
+	tips_enabled: bool = True
+	# Tips 输出间隔（秒），默认 5 分钟
+	tips_interval_seconds: int = 300
+	# Tips 来源: "cloud" 云端（从 url 获取并缓存）或 "local" 本地 tips.yml
+	tips_source: str = "cloud"
+	# 云端模式下，插件加载时一次性缓存的条数
+	tips_cache_size: int = 40
+	# 云端 Tips 接口（末尾拼接缓存条数）
+	tips_cloud_url: str = (
+		"https://www.skymirror.top/apis/public.api.hitokotohub.puresky.top"
+		"/v1alpha1/sentence/random?limit="
+	)
+	# Tips 输出前缀
+	tips_prefix: str = "[Tips]"
+	# 发送前忽略的玩家名前缀（默认忽略 bot 开头，用于判定“有无真实在线玩家”）
+	tips_ignore_prefixes: List[str] = ["bot"]
 
 
 # 当前配置：MCDR 数据目录 → config/iridium/iridium.yml
@@ -95,6 +112,32 @@ motd_lines:
   - "§7服务器已开服 §b{{days}}§7 天"
   - "§7官网: {{link:§b点击打开官网|https://www.skymirror.top}}"
   - "§7QQ群: {{link:§f985402607|https://skymirror.top/qq}}"
+
+# ===== 定时 Tips =====
+# 是否定时向全服输出提示
+tips_enabled: true
+
+# 输出间隔（秒），默认 5 分钟
+tips_interval_seconds: 300
+
+# 来源: "cloud" 云端（从 url 获取并缓存） / "local" 本地（数据目录下的 tips.yml）
+tips_source: "cloud"
+
+# 云端模式下，插件加载时一次性缓存的条数
+# 注意：接口单次返回有上限（当前约 20 条），插件会在加载时多次请求以凑满该数量
+# 插件只在加载时请求一次并缓存，之后一直使用缓存，直到 !!MCDR reload plugin 才会重新请求
+tips_cache_size: 40
+
+# 云端 Tips 接口，插件会在末尾拼接缓存条数，例如 ...?limit=40
+tips_cloud_url: "https://www.skymirror.top/apis/public.api.hitokotohub.puresky.top/v1alpha1/sentence/random?limit="
+
+# Tips 输出前缀（支持 § 颜色代码）
+tips_prefix: "[Tips]"
+
+# 发送前忽略的玩家名前缀（判定“有无真实在线玩家”时忽略这些玩家，默认忽略 bot 开头）
+# 这些玩家仍会收到 Tips 广播，只是不会因为只有它们在在线而触发发送
+tips_ignore_prefixes:
+  - "bot"
 """
 
 
@@ -113,6 +156,13 @@ def apply_config(new_cfg: Config) -> None:
 	config.motd_enabled = new_cfg.motd_enabled
 	config.motd_start_day = new_cfg.motd_start_day
 	config.motd_lines = list(new_cfg.motd_lines)
+	config.tips_enabled = new_cfg.tips_enabled
+	config.tips_interval_seconds = new_cfg.tips_interval_seconds
+	config.tips_source = new_cfg.tips_source
+	config.tips_cache_size = new_cfg.tips_cache_size
+	config.tips_cloud_url = new_cfg.tips_cloud_url
+	config.tips_prefix = new_cfg.tips_prefix
+	config.tips_ignore_prefixes = list(new_cfg.tips_ignore_prefixes)
 
 
 def _yaml():
@@ -234,6 +284,13 @@ def _migrate_legacy_json(server: PluginServerInterface, dest: Path) -> None:
 				"motd_enabled": cfg.motd_enabled,
 				"motd_start_day": cfg.motd_start_day,
 				"motd_lines": list(cfg.motd_lines),
+				"tips_enabled": cfg.tips_enabled,
+				"tips_interval_seconds": cfg.tips_interval_seconds,
+				"tips_source": cfg.tips_source,
+				"tips_cache_size": cfg.tips_cache_size,
+				"tips_cloud_url": cfg.tips_cloud_url,
+				"tips_prefix": cfg.tips_prefix,
+				"tips_ignore_prefixes": list(cfg.tips_ignore_prefixes),
 			}
 			# Prefer commented default template when values match defaults is complex;
 			# dump parsed values with a short header for clarity.

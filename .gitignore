@@ -5,4 +5,4 @@ __pycache__/
 config/
 logs/
 .DS_Store
-Iridium.mcdr
+Iridium*.mcdr

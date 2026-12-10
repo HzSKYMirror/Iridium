@@ -11,6 +11,7 @@ import iridium.hat as hat
 import iridium.head as head
 import iridium.join_tip as join_tip
 import iridium.share as share
+import iridium.tips as tips
 from iridium.config import apply_config, load_config
 from iridium.version_util import tr
 
@@ -25,6 +26,11 @@ def on_load(server: PluginServerInterface, prev_module) -> None:
 	head.register(server)
 	calculator.register(server)
 	join_tip.register(server)
+	tips.prepare(server)
+	tips.register(server)
+	# 若插件是在服务器已启动后（如 !!MCDR reload plugin）加载，需手动拉起调度
+	if server.is_server_startup():
+		tips.start_scheduler(server)
 
 	server.register_event_listener(MCDRPluginEvents.GENERAL_INFO, share.handle_info)
 
@@ -33,4 +39,5 @@ def on_load(server: PluginServerInterface, prev_module) -> None:
 
 
 def on_unload(server: PluginServerInterface) -> None:
+	tips.stop_scheduler()
 	server.logger.info(tr("unloaded"))

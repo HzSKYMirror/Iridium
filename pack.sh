@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
-# Pack Iridium.mcdr for release. Run from repo root.
+# Pack Iridium-<version>.mcdr for release. Run from repo root.
+# Asset naming convention: <plugin-name>-<version>.mcdr
 set -euo pipefail
 cd "$(dirname "$0")"
-rm -f Iridium.mcdr
-zip -r Iridium.mcdr iridium lang mcdreforged.plugin.json LICENSE \
+VERSION="$(python3 -c 'import json;print(json.load(open("mcdreforged.plugin.json"))["version"])')"
+OUT="Iridium-${VERSION}.mcdr"
+rm -f Iridium.mcdr Iridium-*.mcdr
+zip -r "$OUT" iridium lang mcdreforged.plugin.json LICENSE \
 	-x '*__pycache__*' -x '*.pyc'
-echo "Built Iridium.mcdr"
+echo "Built $OUT"

@@ -1,16 +1,17 @@
 {
 	"id": "iridium",
-	"version": "26.9.14",
+	"version": "26.12.11",
 	"name": "Iridium",
 	"description": {
-		"zh_cn": "物品展示 / 戴头 / 获取头颅 / 游戏内计算器 / 进服 MOTD",
-		"en_us": "Item share / hat / player head / calculator / join MOTD"
+		"zh_cn": "物品展示 / 戴头 / 获取头颅 / 游戏内计算器 / 进服 MOTD / 定时 Tips",
+		"en_us": "Item share / hat / player head / calculator / join MOTD / scheduled tips"
 	},
 	"author": [
 		"云镜之端/SKYMirror"
 	],
 	"dependencies": {
-		"mcdreforged": ">=2.6.0"
+		"mcdreforged": ">=2.6.0",
+		"online_player_api": ">=1.2.0"
 	},
 	"resources": [
 		"lang"

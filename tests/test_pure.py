@@ -298,6 +298,99 @@ def test_legacy_json_to_yaml_parse():
 	assert _try_load_dict_from_text("permission: 4\nmotd_start_day: '2020-01-01'\n")["permission"] == 4
 
 
+def test_tips_cloud_url():
+	from iridium.tips import _build_cloud_url
+
+	assert (
+		_build_cloud_url("https://x/sentence/random?limit=", 50)
+		== "https://x/sentence/random?limit=50"
+	)
+	assert (
+		_build_cloud_url("https://x/sentence/random", 10)
+		== "https://x/sentence/random?limit=10"
+	)
+	assert _build_cloud_url("", 7).endswith("?limit=7")
+
+
+def test_tips_extract_sentences():
+	from iridium.tips import _extract_sentences
+
+	data = {"sentences": [{"content": "A"}, {"content": "B"}]}
+	assert _extract_sentences(data) == ["A", "B"]
+	assert _extract_sentences(["a", "b", {"text": "c"}]) == ["a", "b", "c"]
+	assert _extract_sentences({"data": {"sentences": [{"content": "x"}]}}) == ["x"]
+	assert _extract_sentences(None) == []
+	assert _extract_sentences({"sentences": []}) == []
+
+
+def test_tips_parse_local():
+	from iridium.tips import build_default_tips_text, parse_tips_text
+
+	parsed = parse_tips_text(build_default_tips_text())
+	assert len(parsed) >= 3
+	assert all(isinstance(s, str) and s for s in parsed)
+	# dedupe + ignore blanks
+	text = "tips:\n  - a\n  - a\n  - ''\n  - b\n"
+	assert parse_tips_text(text) == ["a", "b"]
+	assert parse_tips_text("not a mapping") == []
+
+
+def test_tips_fetch_pagination():
+	from iridium import tips as tips_mod
+
+	calls = {"n": 0}
+
+	def fake_get_json(url):
+		calls["n"] += 1
+		# server caps a single response at 20 items
+		limit = int(url.rsplit("=", 1)[-1])
+		limit = min(limit, 20)
+		base = calls["n"] * 1000
+		return {"sentences": [{"content": f"tip-{base + i}"} for i in range(limit)]}
+
+	original = tips_mod._http_get_json
+	tips_mod._http_get_json = fake_get_json
+	try:
+		result = tips_mod.fetch_cloud_tips("https://x/random?limit=", 40)
+	finally:
+		tips_mod._http_get_json = original
+	assert len(result) == 40
+	assert len(set(result)) == 40
+	# 20 + 20 => 2 requests
+	assert calls["n"] == 2
+
+
+def test_tips_render_plain():
+	from iridium.tips import _render_tip
+
+	msg = _render_tip("[Tips]", "§e你好")
+	assert "你好" in msg.to_plain_text()
+	assert "Tips" in msg.to_plain_text()
+
+
+def test_tips_count_real_players():
+	from iridium.tips import _count_real_players
+
+	assert _count_real_players(["Steve", "Alex"], ["bot"]) == 2
+	assert _count_real_players(["bot_1", "Alex"], ["bot"]) == 1
+	assert _count_real_players(["BOT_X", "bot_y"], ["bot"]) == 0
+	assert _count_real_players([], ["bot"]) == 0
+	assert _count_real_players(["bot_1", "Steve"], []) == 2
+	assert _count_real_players(["bot_1", "Steve"], ["", "bot"]) == 1
+
+
+def test_default_config_has_tips():
+	from iridium.config import _load_yaml_text, build_default_config_text
+
+	data = _load_yaml_text(build_default_config_text())
+	assert data["tips_enabled"] is True
+	assert data["tips_interval_seconds"] == 300
+	assert data["tips_source"] == "cloud"
+	assert data["tips_cache_size"] == 40
+	assert "limit=" in data["tips_cloud_url"]
+	assert data["tips_ignore_prefixes"] == ["bot"]
+
+
 if __name__ == "__main__":
 	fns = [v for k, v in sorted(globals().items()) if k.startswith("test_") and callable(v)]
 	failed = 0

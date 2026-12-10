@@ -1,13 +1,13 @@
 # Iridium
 
-MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 / 进服 MOTD。
+MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 / 进服 MOTD / 定时 Tips。
 
 | | |
 |---|---|
-| 版本 | **26.9.14** |
+| 版本 | **26.12.11** |
 | 作者 | 云镜之端/SKYMirror |
 | 许可 | **GPL-3.0** |
-| 前置 | MCDReforged `>= 2.6.0` |
+| 前置 | MCDReforged `>= 2.6.0` + [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) `>= 1.2.0` |
 | MC | **1.7.10+**（按版本分支；不支持的功能会提示） |
 | 依赖 | 无第三方 Python 包 |
 
@@ -21,6 +21,7 @@ MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 /
 | `!!c <表达式>` | 四则运算 + 括号：`+ - * / // % ** ^` |
 | 进服 MOTD | 开服天数、自定义行、可点击链接、`§` 颜色 |
 | 进服命令提示 | 可点击填入聊天框 |
+| 定时 Tips | 每隔一段时间向全服广播一条提示，支持本地 `tips.yml` 与云端接口 |
 
 ## 安装
 
@@ -62,6 +63,8 @@ rcon.password=your_password
 | `!!head` | `permission` | 给自己一个头颅 |
 | `!!head <player>` | `permission` | 给自己一个该玩家的头颅 |
 | `!!c <表达式>` | `permission` | 计算并私聊回复结果 |
+| `!!tips` | `2` | 查看定时 Tips 状态 |
+| `!!tips now` | `2` | 立即广播一条 Tips |
 
 帮助列表可用 `!!help` 查看（已注册 help message）。
 
@@ -74,6 +77,7 @@ rcon.password=your_password
 | `!!share` | ❌ 提示 | ✅ entitydata | ✅ data get | ✅ | ✅ |
 | `!!hat` | ❌ 提示 | ✅ RCON | ✅ RCON | ✅ RCON | ✅ RCON |
 | MOTD / 进服提示 | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 定时 Tips | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 无法检测版本时会提示；可在配置中设置 `force_version`（如 `"1.12.2"`）。
 
@@ -96,6 +100,14 @@ motd_lines:
   - "§7服务器已开服 §b{days}§7 天"
   - "§7官网: {link:§b点击打开官网|https://www.skymirror.top}"
   - "§7QQ群: {link:§f985402607|https://skymirror.top/qq}"
+tips_enabled: true
+tips_interval_seconds: 300
+tips_source: "cloud"
+tips_cache_size: 40
+tips_cloud_url: "https://www.skymirror.top/apis/public.api.hitokotohub.puresky.top/v1alpha1/sentence/random?limit="
+tips_prefix: "[Tips]"
+tips_ignore_prefixes:
+  - "bot"
 ```
 
 | 字段 | 默认 | 说明 |
@@ -110,8 +122,40 @@ motd_lines:
 | `motd_enabled` | `true` | 是否发送 MOTD |
 | `motd_start_day` | 生成配置当天 | 开服日期 `YYYY-MM-DD`（当天算第 1 天）；可改成真实开服日 |
 | `motd_lines` | 见上 | MOTD 文本行 |
+| `tips_enabled` | `true` | 是否定时向全服输出 Tips |
+| `tips_interval_seconds` | `300` | Tips 输出间隔（秒），默认 5 分钟 |
+| `tips_source` | `"cloud"` | Tips 来源：`cloud` 云端 / `local` 本地 `tips.yml` |
+| `tips_cache_size` | `40` | 云端模式下加载时缓存的条数 |
+| `tips_cloud_url` | 见上 | 云端接口；插件会在末尾拼接缓存条数（`...?limit=40`） |
+| `tips_prefix` | `"[Tips]"` | 输出前缀，支持 `§` 颜色代码 |
+| `tips_ignore_prefixes` | `["bot"]` | 判定“有无真实玩家”时忽略的玩家名前缀（默认忽略 `bot` 开头；这些玩家仍会收到广播） |
 
 修改配置后执行 `!!MCDR reload plugin` 生效。
+
+### 定时 Tips
+
+到点后向**全服**广播一条提示。发送前通过 **OnlinePlayerAPI** 检查在线玩家，忽略 `tips_ignore_prefixes` 指定前缀（默认 `bot` 开头）的玩家；没有真实玩家时跳过本次发送。两种来源二选一，由 `tips_source` 决定。
+
+**本地 Tips（`tips_source: "local"`）**
+
+- 数据目录下的 `tips.yml`，首次加载自动生成，可自由编辑（支持 `§` 颜色）
+- 修改后再 `!!MCDR reload plugin` 生效
+
+```yaml
+tips:
+  - "§e[提示] §f不要挖直上或直下！"
+  - "新人在晚上建议「挖三填一」"
+```
+
+**云端 Tips（`tips_source: "cloud"`，默认）**
+
+- 从 `tips_cloud_url` 获取并缓存 `tips_cache_size` 条（默认 40）
+- **只在插件加载时请求一次**，之后一直使用缓存，直到 `!!MCDR reload plugin` 才会重新请求
+- 由于每次重载都会重新随机拉取，因此每次重载后刷出的 Tips 都不一样
+- 接口单次返回有上限（当前约 20 条），若要缓存 40 条，插件会在**加载时**连续请求几次凑满（去重）
+- 云端请求失败时自动回退到本地 `tips.yml`，本地也为空则使用内置默认 Tips
+
+> 提示：`!!tips now` 可立即手动广播一条，方便验证；`!!tips` 查看当前状态（两者需权限等级 2）。
 
 ### MOTD 语法
 

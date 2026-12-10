@@ -1,13 +1,13 @@
 # Iridium
 
-MCDReforged plugin: item share / wear on head / player head / calculator / join MOTD.
+MCDReforged plugin: item share / wear on head / player head / calculator / join MOTD / scheduled tips.
 
 | | |
 |---|---|
-| Version | **26.9.14** |
+| Version | **26.12.11** |
 | Author | 云镜之端/SKYMirror |
 | License | **GPL-3.0** |
-| Requires | MCDReforged `>= 2.6.0` |
+| Requires | MCDReforged `>= 2.6.0` + [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) `>= 1.2.0` |
 | Minecraft | **1.7.10+** (feature-gated by version) |
 | Python deps | None |
 
@@ -21,6 +21,8 @@ MCDReforged plugin: item share / wear on head / player head / calculator / join 
 | `!!c <expression>` | In-game calculator: `+ - * / // % ** ^` |
 | Join MOTD | Uptime days, custom lines, clickable links, `§` colors |
 | Join tips | Command list; click fills chat |
+| `!!tips` / `!!tips now` | Show scheduled-tips status / broadcast one now (permission 2) |
+| Scheduled tips | Broadcast a tip on a timer, from local `tips.yml` or a cloud API |
 
 ### Version support
 
@@ -31,6 +33,7 @@ MCDReforged plugin: item share / wear on head / player head / calculator / join 
 | `!!share` | ❌ | ✅ entitydata | ✅ data get | ✅ | ✅ |
 | `!!hat` | ❌ | ✅ RCON | ✅ RCON | ✅ RCON | ✅ RCON |
 | MOTD / tips | ✅ | ✅ | ✅ | ✅ | ✅ |
+| Scheduled tips | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## Install
 
@@ -62,6 +65,13 @@ Path: `config/iridium/iridium.yml` (YAML with `#` comments; auto-created on firs
 | `motd_enabled` | `true` | Send join MOTD |
 | `motd_start_day` | today | Server start date `YYYY-MM-DD` (day 1 = that date) |
 | `motd_lines` | see file | MOTD lines with placeholders |
+| `tips_enabled` | `true` | Enable scheduled tips |
+| `tips_interval_seconds` | `300` | Broadcast interval (seconds), default 5 min |
+| `tips_source` | `"cloud"` | `cloud` (API) or `local` (`tips.yml`) |
+| `tips_cache_size` | `40` | Number of cloud tips to cache at load |
+| `tips_cloud_url` | see file | Cloud API; the cache count is appended (`...?limit=40`) |
+| `tips_prefix` | `"[Tips]"` | Output prefix, supports `§` color codes |
+| `tips_ignore_prefixes` | `["bot"]` | Player-name prefixes ignored when deciding if "real" players are online (they still receive broadcasts) |
 
 Default `motd_lines` (QQ group is clickable):
 
@@ -82,6 +92,31 @@ Default `motd_lines` (QQ group is clickable):
 | `{link:text\|https://url}` | Clickable link |
 | `{link:https://url}` | Clickable URL |
 | `§` | Vanilla color/style codes |
+
+### Scheduled tips
+
+Broadcasts one tip to **everyone** on the timer. Before sending it checks online players via **OnlinePlayerAPI**, ignoring names with the `tips_ignore_prefixes` prefixes (default `bot`); if no real players are online it skips this round. Two sources, chosen by `tips_source`:
+
+**Local (`tips_source: "local"`)**
+
+- `tips.yml` in the data folder, auto-created on first load and freely editable (supports `§` colors)
+- Changes take effect after `!!MCDR reload plugin`
+
+```yaml
+tips:
+  - "§e[Tip] §fNever dig straight up or down!"
+  - "New players should shelter in a 'dig 3, cover 1' hole at night"
+```
+
+**Cloud (`tips_source: "cloud"`, default)**
+
+- Fetches and caches `tips_cache_size` tips from `tips_cloud_url` (default 40)
+- Requests **only once at plugin load**, then keeps using the cache until `!!MCDR reload plugin`
+- Each reload re-fetches randomly, so tips differ every reload
+- The API caps a single response (currently ~20 items); to cache 40 the plugin issues a few requests **at load** and de-duplicates
+- On cloud failure it falls back to local `tips.yml`, then to built-in defaults
+
+> `!!tips now` broadcasts one immediately; `!!tips` shows the status (both require permission level 2).
 
 ## Security
 
