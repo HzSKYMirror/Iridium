@@ -2,6 +2,8 @@
 
 MCDReforged plugin: item share / wear on head / player head / calculator / join MOTD / scheduled tips.
 
+**简体中文**: [README.md](README.md)
+
 | | |
 |---|---|
 | Version | **26.12.11** |
@@ -17,7 +19,7 @@ MCDReforged plugin: item share / wear on head / player head / calculator / join 
 |---------|-------------|
 | `!!share` | Share held item: name in chat, hover for full data |
 | `!!hat` | Swap main-hand item with head slot |
-| `!!head [player]` | Get **one** player head (default: yourself); cooldown |
+| `!!head [player]` | Get **one** player head (default: yourself), cooldown `head_cooldown_seconds` (default 60s) |
 | `!!c <expression>` | In-game calculator: `+ - * / // % ** ^` |
 | Join MOTD | Uptime days, custom lines, clickable links, `§` colors |
 | Join tips | Command list; click fills chat |
@@ -37,9 +39,27 @@ MCDReforged plugin: item share / wear on head / player head / calculator / join 
 
 ## Install
 
-1. Download `Iridium.mcdr`
-2. Put it in MCDR `plugins/`
+### Option A: one-line install (recommended)
+
+Run in the server console or in-game:
+
+```text
+!!MCDR plugin install iridium
+```
+
+MCDR installs the plugin from the catalogue repository and resolves dependencies automatically (including OnlinePlayerAPI).
+
+### Option B: manual install
+
+1. Install [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) (`>= 1.2.0`)
+2. Download `Iridium-<version>.mcdr` from Releases (current release asset: `Iridium-26.12.11.mcdr`) and put it in MCDR `plugins/`
 3. `!!MCDR reload plugin` or restart MCDR
+
+### Option C: build from source
+
+```bash
+./pack.sh
+```
 
 ### RCON (required for `!!hat`)
 

@@ -2,6 +2,8 @@
 
 MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 / 进服 MOTD / 定时 Tips。
 
+**English**: [README_en.md](README_en.md)
+
 | | |
 |---|---|
 | 版本 | **26.12.11** |
@@ -25,18 +27,26 @@ MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 /
 
 ## 安装
 
-### 方式 A：使用发布包
+### 方式 A：一条命令安装（推荐）
 
-1. 下载 `Iridium.mcdr`
-2. 放入 MCDR 的 `plugins/` 目录
+服务器控制台或游戏内执行：
+
+```text
+!!MCDR plugin install iridium
+```
+
+MCDR 会从插件目录仓库安装本插件，并自动安装依赖（含 OnlinePlayerAPI）。
+
+### 方式 B：手动安装发布包
+
+1. 安装 [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api)（`>= 1.2.0`）
+2. 下载 Release 中的 `Iridium-<版本号>.mcdr`（当前版本为 `Iridium-26.12.11.mcdr`），放入 MCDR 的 `plugins/` 目录
 3. `!!MCDR reload plugin` 或重启 MCDR
 
-### 方式 B：从源码打包
+### 方式 C：从源码打包
 
 ```bash
 ./pack.sh
-# 或
-zip -r Iridium.mcdr iridium lang mcdreforged.plugin.json LICENSE
 ```
 
 ### 使用 `!!hat` / 无 RCON 的 `!!share`
@@ -60,8 +70,7 @@ rcon.password=your_password
 |------|--------------|------|
 | `!!share` | `permission` | 展示主手物品 |
 | `!!hat` | `permission` | 手与头盔交换 |
-| `!!head` | `permission` | 给自己一个头颅 |
-| `!!head <player>` | `permission` | 给自己一个该玩家的头颅 |
+| `!!head` / `!!head <player>` | `permission` | 给自己一个头颅，冷却 `head_cooldown_seconds`（默认 60 秒） |
 | `!!c <表达式>` | `permission` | 计算并私聊回复结果 |
 | `!!tips` | `2` | 查看定时 Tips 状态 |
 | `!!tips now` | `2` | 立即广播一条 Tips |
