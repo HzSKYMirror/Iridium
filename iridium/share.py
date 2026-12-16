@@ -190,7 +190,7 @@ def do_share(server: PluginServerInterface, src: CommandSource) -> None:
 	player = require_player(src)
 	if player is None:
 		return
-	if not check_permission(src, config.permission):
+	if not check_permission(src, config.share_permission):
 		return
 	version = require_version(server, src)
 	if version is None:
@@ -254,5 +254,7 @@ def handle_info(server: PluginServerInterface, info: Info) -> None:
 
 
 def register(server: PluginServerInterface) -> None:
+	if not config.share_enabled:
+		return
 	server.register_command(Literal("!!share").runs(lambda src: do_share(server, src)))
 	server.register_help_message("!!share", tr("share_help"))

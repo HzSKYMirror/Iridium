@@ -324,7 +324,7 @@ def do_hat(server: PluginServerInterface, src: CommandSource) -> None:
 	player = require_player(src)
 	if player is None:
 		return
-	if not check_permission(src, config.permission):
+	if not check_permission(src, config.hat_permission):
 		return
 	version = require_version(server, src)
 	if version is None:
@@ -344,5 +344,7 @@ def do_hat(server: PluginServerInterface, src: CommandSource) -> None:
 
 
 def register(server: PluginServerInterface) -> None:
+	if not config.hat_enabled:
+		return
 	server.register_command(Literal("!!hat").runs(lambda src: do_hat(server, src)))
 	server.register_help_message("!!hat", tr("hat_help"))

@@ -5,6 +5,22 @@ This file records notable changes to Iridium.
 
 ---
 
+## [26.12.16] - 2026-12-16
+
+### 新增 / Added
+- MOTD 支持可点击跳转子服：用 `{server:名称}` 插入，点击执行 `/server 名称`；子服在 `motd.servers` 中配置（名称/显示名/颜色）
+- Config restructured into feature blocks: each feature has `enabled`, `permission`, then its own settings
+- 插件更新重载后，自动把新增配置项补进现有 `iridium.yml`，保留用户值与注释
+- New config keys are auto-added to existing `iridium.yml` on reload, preserving existing values and comments
+- `motd.servers` 默认子服改为 `lobby`（大厅服）；README 推荐 `!!MCDR plugin install iridium` 安装，更新用 `!!MCDR plugin install -U iridium`
+
+### 变更 / Changed
+- 配置从扁平结构改为按功能分块：`share` / `hat` / `head` / `calculator` / `join_tip` / `motd` / `tips`；旧扁平配置自动升级
+- 权限从全局 `permission` 拆分为各功能块内的 `permission`
+- Feature `enabled: false` now prevents that feature's commands/listeners from registering
+
+---
+
 ## [26.12.11] - 2026-12-11
 
 ### 新增 / Added

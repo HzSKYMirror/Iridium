@@ -219,6 +219,60 @@ def test_motd_placeholder_replacement():
 	assert text == "hi Alex / ? / ?"
 
 
+def test_motd_server_switch():
+	from iridium import join_tip
+	from iridium.config import Config, apply_config
+
+	cfg = Config()
+	cfg.motd_start_day = ""
+	cfg.motd_lines = ["{server:survival} | {server:creative}"]
+	cfg.motd_servers = [
+		{"name": "survival", "display": "生存服", "color": "b"},
+		{"name": "creative", "display": "创造服"},
+	]
+	apply_config(cfg)
+	pieces = join_tip.render_motd_line(cfg.motd_lines[0], "Steve", _DummyServer())
+	assert len(pieces) == 3
+	assert pieces[0].to_plain_text() == "生存服"
+	assert pieces[0].to_json_object()["clickEvent"] == {
+		"action": "run_command", "value": "/server survival"
+	}
+	assert pieces[2].to_plain_text() == "创造服"
+	assert pieces[2].to_json_object()["clickEvent"]["value"] == "/server creative"
+
+
+def test_motd_server_mixed_with_link():
+	from iridium import join_tip
+	from iridium.config import Config, apply_config
+
+	cfg = Config()
+	cfg.motd_start_day = ""
+	cfg.motd_lines = ["{server:survival} {link:官网|https://www.skymirror.top}"]
+	cfg.motd_servers = [{"name": "survival", "display": "生存服"}]
+	apply_config(cfg)
+	pieces = join_tip.render_motd_line(cfg.motd_lines[0], "Steve", _DummyServer())
+	events = [p.to_json_object().get("clickEvent", {}).get("value") for p in pieces]
+	assert "/server survival" in events
+	assert "https://www.skymirror.top" in events
+
+
+def test_motd_server_sanitize():
+	from iridium import join_tip
+	from iridium.config import Config, apply_config
+
+	assert join_tip.sanitize_server_name("survival") == "survival"
+	assert join_tip.sanitize_server_name("@hub-2") == "hub-2"
+	assert join_tip.sanitize_server_name('x";give @a diamond') == "xgiveadiamond"
+	assert join_tip.sanitize_server_name("A" * 100) == "A" * 32
+	cfg = Config()
+	cfg.motd_start_day = ""
+	cfg.motd_lines = ["{server:unknown}"]
+	cfg.motd_servers = []
+	apply_config(cfg)
+	pieces = join_tip.render_motd_line("{server:unknown}", "Steve", _DummyServer())
+	assert "".join(p.to_plain_text() for p in pieces) == "unknown"
+
+
 def test_sanitize_name_and_cmd():
 	assert sanitize_name("Steve") == "Steve"
 	assert sanitize_name('Evil";give') == "Evilgive"
@@ -284,10 +338,12 @@ def test_default_yaml_config():
 	from iridium.config import _load_yaml_text, build_default_config_text
 
 	data = _load_yaml_text(build_default_config_text())
-	assert data["permission"] == 1
-	assert data["motd_start_day"] == date.today().strftime("%Y-%m-%d")
-	assert any("skymirror.top" in line for line in data["motd_lines"])
-	assert any("skymirror.top/qq" in line for line in data["motd_lines"])
+	assert data["share"]["permission"] == 1
+	assert data["head"]["permission"] == 1
+	assert data["tips"]["permission"] == 2
+	assert data["motd"]["start_day"] == date.today().strftime("%Y-%m-%d")
+	assert any("skymirror.top" in line for line in data["motd"]["lines"])
+	assert any("skymirror.top/qq" in line for line in data["motd"]["lines"])
 
 
 def test_legacy_json_to_yaml_parse():
@@ -383,12 +439,63 @@ def test_default_config_has_tips():
 	from iridium.config import _load_yaml_text, build_default_config_text
 
 	data = _load_yaml_text(build_default_config_text())
-	assert data["tips_enabled"] is True
-	assert data["tips_interval_seconds"] == 300
-	assert data["tips_source"] == "cloud"
-	assert data["tips_cache_size"] == 40
-	assert "limit=" in data["tips_cloud_url"]
-	assert data["tips_ignore_prefixes"] == ["bot"]
+	tips = data["tips"]
+	assert tips["enabled"] is True
+	assert tips["permission"] == 2
+	assert tips["interval_seconds"] == 300
+	assert tips["source"] == "cloud"
+	assert tips["cache_size"] == 40
+	assert "limit=" in tips["cloud_url"]
+	assert tips["ignore_prefixes"] == ["bot"]
+
+
+def test_config_normalize_legacy_flat():
+	from iridium.config import Config, config_to_flat, normalize_to_blocks
+
+	old = {
+		"permission": 2,
+		"head_cooldown_seconds": 99,
+		"motd_lines": ["hi"],
+		"tips_enabled": False,
+		"force_version": "1.20.1",
+	}
+	blocks, changed = normalize_to_blocks(old)
+	assert changed is True
+	# 新字段被补齐
+	assert blocks["motd"]["servers"][0]["name"] == "lobby"
+	assert blocks["tips"]["cache_size"] == 40
+	assert blocks["tips"]["interval_seconds"] == 300
+	assert blocks["tips"]["permission"] == 2
+	# 用户值不被覆盖
+	assert blocks["head"]["cooldown_seconds"] == 99
+	assert blocks["tips"]["enabled"] is False
+	cfg = Config.deserialize(config_to_flat(blocks, "2026-12-16"))
+	assert cfg.permission == 2
+	assert cfg.share_permission == 2
+	assert cfg.head_permission == 2
+	assert cfg.tips_permission == 2
+	assert cfg.head_cooldown_seconds == 99
+	assert cfg.force_version == "1.20.1"
+
+
+def test_config_normalize_blocks_and_permissions():
+	from iridium.config import Config, config_to_flat, normalize_to_blocks
+
+	partial = {
+		"share": {"permission": 0, "sound": False},
+		"tips": {"permission": 1, "interval_seconds": 60},
+	}
+	blocks, changed = normalize_to_blocks(partial)
+	assert changed is True
+	assert blocks["share"]["enabled"] is True
+	assert blocks["hat"]["permission"] == 1
+	assert blocks["tips"]["cache_size"] == 40
+	cfg = Config.deserialize(config_to_flat(blocks, "2026-12-16"))
+	assert cfg.share_permission == 0
+	assert cfg.share_sound is False
+	assert cfg.hat_permission == 1
+	assert cfg.tips_permission == 1
+	assert cfg.tips_interval_seconds == 60
 
 
 if __name__ == "__main__":

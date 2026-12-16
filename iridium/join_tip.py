@@ -9,8 +9,8 @@ from iridium.config import config
 from iridium.utils import sanitize_name
 from iridium.version_util import tr
 
-LINK_WITH_TEXT_RE = re.compile(r"\{link:(?P<text>[^|}]+)\|(?P<url>[^}]+)\}")
-LINK_URL_ONLY_RE = re.compile(r"\{link:(?P<url>[^}|]+)\}")
+SERVER_NAME_RE = re.compile(r"[^A-Za-z0-9_-]")
+MAX_SERVER_NAME_LEN = 32
 
 _COLOR_MAP = {
 	"0": RColor.black,
@@ -124,38 +124,82 @@ def _apply_click(piece: RText, url: str) -> RText:
 	return piece.c(RAction.open_url, url).h(RText(url, RColor.gray))
 
 
+def sanitize_server_name(raw: str) -> str:
+	"""把子服标识清洗成安全的 /server 参数；删除非法字符并限制长度。"""
+	name = SERVER_NAME_RE.sub("", str(raw or "")).lstrip("@")[:MAX_SERVER_NAME_LEN]
+	return name
+
+
+def get_server_entries() -> dict:
+	"""把 config.motd_servers 规整成 {标识: (显示名, 颜色)}。"""
+	out = {}
+	for entry in (config.motd_servers or []):
+		if not isinstance(entry, dict):
+			continue
+		name = sanitize_server_name(entry.get("name"))
+		if not name:
+			continue
+		display = str(entry.get("display") or name).strip() or name
+		color = str(entry.get("color") or "").strip()
+		out[name] = (display, color)
+	return out
+
+
+def _apply_server_click(piece: RText, name: str) -> RText:
+	return piece.c(RAction.run_command, f"/server {name}").h(
+		RText(tr("motd_server_hover", name), RColor.gray)
+	)
+
+
+def _render_server_token(raw: str, entries: dict) -> List[RText]:
+	name = sanitize_server_name(raw)
+	entry = entries.get(name)
+	if entry is None:
+		return [RText(raw)]
+	display, color = entry
+	colored = parse_colored_pieces(display)
+	if color and color[0] in _COLOR_MAP:
+		colored = [p.set_color(_COLOR_MAP[color[0]]) for p in colored]
+	return [_apply_server_click(p, name) for p in colored] or [
+		_apply_server_click(RText(name, _COLOR_MAP.get(color[0], RColor.aqua)), name)
+	]
+
+
 def render_motd_line(line: str, player: str, server: ServerInterface) -> List[RText]:
 	raw = replace_placeholders(line, player, server)
+	entries = get_server_entries()
 
-	# Tokenize: plain text | (text, url)
-	tokens: List[Tuple[str, str, Optional[str]]] = []
+	# 统一扫描三类 token: 子服占位符 / 带文字链接 / 纯 URL 链接
+	pattern = re.compile(
+		r"\{server:(?P<server>[^}]+)\}"
+		r"|\{link:(?P<link_text>[^|}]+)\|(?P<link_url>[^}]+)\}"
+		r"|\{link:(?P<link_only>[^}|]+)\}"
+	)
+	tokens: List[Tuple[str, str, Optional[str], Optional[str]]] = []
 	last = 0
-
-	def push_text(chunk: str) -> None:
-		if chunk:
-			tokens.append(("text", chunk, None))
-
-	for match in LINK_WITH_TEXT_RE.finditer(raw):
-		push_text(raw[last : match.start()])
-		tokens.append(("link", match.group("text"), match.group("url").strip()))
+	for match in pattern.finditer(raw):
+		if match.start() > last:
+			tokens.append(("text", raw[last : match.start()], None, None))
+		if match.group("server") is not None:
+			tokens.append(("server", match.group("server").strip(), None, match.group("server").strip()))
+		elif match.group("link_text") is not None:
+			tokens.append(("link", match.group("link_text"), match.group("link_url").strip(), None))
+		else:
+			url = match.group("link_only").strip()
+			tokens.append(("link", url, url, None))
 		last = match.end()
-
-	# Remaining part may still contain {link:url}
-	rest = raw[last:]
-	pos = 0
-	for match in LINK_URL_ONLY_RE.finditer(rest):
-		push_text(rest[pos : match.start()])
-		url = match.group("url").strip()
-		tokens.append(("link", url, url))
-		pos = match.end()
-	push_text(rest[pos:])
+	if last < len(raw):
+		tokens.append(("text", raw[last:], None, None))
 	if not tokens:
-		tokens.append(("text", raw, None))
+		tokens.append(("text", raw, None, None))
 
 	out: List[RText] = []
-	for kind, text, url in tokens:
+	for kind, text, url, srv_name in tokens:
 		if kind == "text":
 			out.extend(parse_colored_pieces(text))
+			continue
+		if kind == "server":
+			out.extend(_render_server_token(srv_name or text, entries))
 			continue
 		assert url is not None
 		if not url.lower().startswith(("http://", "https://")):
@@ -238,5 +282,7 @@ def on_player_joined(server: PluginServerInterface, player: str, info: Info) -> 
 
 
 def register(server: PluginServerInterface) -> None:
+	if not config.motd_enabled and not config.join_tip_enabled:
+		return
 	# MCDR event name is PLAYER_JOINED (not PLAYER_JOIN)
 	server.register_event_listener(MCDRPluginEvents.PLAYER_JOINED, on_player_joined)

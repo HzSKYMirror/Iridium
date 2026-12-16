@@ -76,7 +76,7 @@ def _format_result(value: Number) -> str:
 
 
 def do_calc(server: PluginServerInterface, src: CommandSource, context: dict) -> None:
-	if not check_permission(src, config.permission):
+	if not check_permission(src, config.calc_permission):
 		return
 	expression = context.get("expression", "").strip()
 	try:
@@ -106,6 +106,8 @@ def do_calc(server: PluginServerInterface, src: CommandSource, context: dict) ->
 
 
 def register(server: PluginServerInterface) -> None:
+	if not config.calc_enabled:
+		return
 	builder = SimpleCommandBuilder()
 	builder.command("!!c", lambda src: src.reply(RText(tr("calc_usage"), RColor.yellow)))
 	builder.command("!!c <expression>", lambda src, ctx: do_calc(server, src, ctx))

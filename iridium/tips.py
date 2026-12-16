@@ -374,7 +374,7 @@ def on_server_stop(server: PluginServerInterface, server_return_code: int) -> No
 
 
 def _cmd_status(server: PluginServerInterface, src: CommandSource) -> None:
-	if not check_permission(src, 2):
+	if not check_permission(src, config.tips_permission):
 		return
 	source = (config.tips_source or "cloud").strip().lower()
 	with _state_lock:
@@ -392,7 +392,7 @@ def _cmd_status(server: PluginServerInterface, src: CommandSource) -> None:
 
 
 def _cmd_now(server: PluginServerInterface, src: CommandSource) -> None:
-	if not check_permission(src, 2):
+	if not check_permission(src, config.tips_permission):
 		return
 	if not _has_players(server):
 		src.reply(RText(tr("tips_no_players"), RColor.red))
@@ -404,6 +404,8 @@ def _cmd_now(server: PluginServerInterface, src: CommandSource) -> None:
 
 
 def register(server: PluginServerInterface) -> None:
+	if not config.tips_enabled:
+		return
 	server.register_event_listener(MCDRPluginEvents.SERVER_STARTUP, on_server_startup)
 	server.register_event_listener(MCDRPluginEvents.SERVER_STOP, on_server_stop)
 

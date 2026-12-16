@@ -27,7 +27,7 @@ def do_head(server: PluginServerInterface, src: CommandSource, context: dict) ->
 	player = require_player(src)
 	if player is None:
 		return
-	if not check_permission(src, config.permission):
+	if not check_permission(src, config.head_permission):
 		return
 	version = require_version(server, src)
 	if version is None:
@@ -45,6 +45,8 @@ def do_head(server: PluginServerInterface, src: CommandSource, context: dict) ->
 
 
 def register(server: PluginServerInterface) -> None:
+	if not config.head_enabled:
+		return
 	builder = SimpleCommandBuilder()
 	builder.command("!!head", lambda src: do_head(server, src, {}))
 	builder.command("!!head <player_name>", lambda src, ctx: do_head(server, src, ctx))
