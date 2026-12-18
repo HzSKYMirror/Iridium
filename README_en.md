@@ -6,7 +6,7 @@ MCDReforged plugin: item share / wear on head / player head / calculator / join 
 
 | | |
 |---|---|
-| Version | **26.12.16** |
+| Version | **26.12.18** |
 | Author | 云镜之端/SKYMirror |
 | License | **GPL-3.0** |
 | Requires | MCDReforged `>= 2.6.0` + [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) `>= 1.2.0` |
@@ -55,7 +55,7 @@ MCDR installs / updates the plugin from the catalogue repository.
 ### Option B: manual install
 
 1. Install [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) (`>= 1.2.0`)
-2. Download `Iridium-<version>.mcdr` from Releases (current release asset: `Iridium-26.12.16.mcdr`) and put it in MCDR `plugins/`
+2. Download `Iridium-<version>.mcdr` from Releases (current release asset: `Iridium-26.12.18.mcdr`) and put it in MCDR `plugins/`
 3. `!!MCDR reload plugin` or restart MCDR
 
 ### Option C: build from source

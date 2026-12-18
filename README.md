@@ -6,7 +6,7 @@ MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 /
 
 | | |
 |---|---|
-| 版本 | **26.12.16** |
+| 版本 | **26.12.18** |
 | 作者 | 云镜之端/SKYMirror |
 | 许可 | **GPL-3.0** |
 | 前置 | MCDReforged `>= 2.6.0` + [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) `>= 1.2.0` |
@@ -43,7 +43,7 @@ MCDR 会从插件目录仓库安装/更新本插件。
 ### 方式 B：手动安装发布包
 
 1. 安装 [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api)（`>= 1.2.0`）
-2. 下载 Release 中的 `Iridium-<版本号>.mcdr`（当前版本为 `Iridium-26.12.16.mcdr`），放入 MCDR 的 `plugins/` 目录
+2. 下载 Release 中的 `Iridium-<版本号>.mcdr`（当前版本为 `Iridium-26.12.18.mcdr`），放入 MCDR 的 `plugins/` 目录
 3. `!!MCDR reload plugin` 或重启 MCDR
 
 ### 方式 C：从源码打包

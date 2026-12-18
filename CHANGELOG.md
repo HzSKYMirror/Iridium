@@ -5,6 +5,15 @@ This file records notable changes to Iridium.
 
 ---
 
+## [26.12.18] - 2026-12-18
+
+### 变更 / Changed
+- 更新插件描述：`铱 - 瑞士军刀：展示手中物品 / 手中物品戴头上 / 获取头颅 / 计算器 / 强大的进服MOTD / 定时提示`
+- 作者字段简化为 `云镜之端`
+- Refined plugin description and simplified the author field
+
+---
+
 ## [26.12.16] - 2026-12-16
 
 ### 新增 / Added

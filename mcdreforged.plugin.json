@@ -1,13 +1,13 @@
 {
 	"id": "iridium",
-	"version": "26.12.16",
+	"version": "26.12.18",
 	"name": "Iridium",
 	"description": {
-		"zh_cn": "物品展示 / 戴头 / 获取头颅 / 游戏内计算器 / 进服 MOTD（子服跳转） / 定时 Tips",
-		"en_us": "Item share / hat / player head / calculator / join MOTD (server switch) / scheduled tips"
+		"zh_cn": "铱 - 瑞士军刀：展示手中物品 / 手中物品戴头上 / 获取头颅 / 计算器 / 强大的进服MOTD / 定时提示",
+		"en_us": "Iridium: Item share / hat / player head / calculator / join MOTD (server switch) / scheduled tips"
 	},
 	"author": [
-		"云镜之端/SKYMirror"
+		"云镜之端"
 	],
 	"dependencies": {
 		"mcdreforged": ">=2.6.0",
