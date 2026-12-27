@@ -52,4 +52,4 @@ def register(server: PluginServerInterface) -> None:
 	builder.command("!!head <player_name>", lambda src, ctx: do_head(server, src, ctx))
 	builder.arg("player_name", Text)
 	builder.register(server)
-	server.register_help_message("!!head [player]", tr("head_help", config.head_cooldown_seconds))
+	server.register_help_message("!!head [player]", tr("head_help", config.head_cooldown_seconds), permission=config.head_permission)

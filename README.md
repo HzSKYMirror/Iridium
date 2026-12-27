@@ -6,7 +6,7 @@ MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 /
 
 | | |
 |---|---|
-| 版本 | **26.12.18** |
+| 版本 | **26.12.25** |
 | 作者 | 云镜之端/SKYMirror |
 | 许可 | **GPL-3.0** |
 | 前置 | MCDReforged `>= 2.6.0` + [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api) `>= 1.2.0` |
@@ -22,7 +22,7 @@ MCDReforged 插件：物品展示 / 戴头 / 获取头颅 / 游戏内计算器 /
 | `!!head [player]` | 给自己或指定玩家 **1 个** 头颅；有冷却 |
 | `!!c <表达式>` | 四则运算 + 括号：`+ - * / // % ** ^` |
 | 进服 MOTD | 开服天数、自定义行、可点击链接、`§` 颜色 |
-| 进服命令提示 | 可点击填入聊天框 |
+| 进服命令提示 | 只列出已启用且玩家有权使用的命令，点击填入聊天框 |
 | 定时 Tips | 每隔一段时间向全服广播一条提示，支持本地 `tips.yml` 与云端接口 |
 
 ## 安装
@@ -43,7 +43,7 @@ MCDR 会从插件目录仓库安装/更新本插件。
 ### 方式 B：手动安装发布包
 
 1. 安装 [OnlinePlayerAPI](https://github.com/AnzhiZhang/MCDReforgedPlugins/tree/master/src/online_player_api)（`>= 1.2.0`）
-2. 下载 Release 中的 `Iridium-<版本号>.mcdr`（当前版本为 `Iridium-26.12.18.mcdr`），放入 MCDR 的 `plugins/` 目录
+2. 下载 Release 中的 `Iridium-<版本号>.mcdr`（当前版本为 `Iridium-26.12.25.mcdr`），放入 MCDR 的 `plugins/` 目录
 3. `!!MCDR reload plugin` 或重启 MCDR
 
 ### 方式 C：从源码打包
@@ -100,7 +100,7 @@ rcon.password=your_password
 配置按**功能分块**，每块结构统一：
 
 - `enabled`：是否启用该功能（禁用后相关命令/功能不注册）
-- `permission`：该功能所需权限等级（`0` 控制台 / `1` 普通玩家 / `2` OP）
+- `permission`：该功能所需权限等级（`0` 访客 / `1` 用户 / `2` 助手 / `3` 管理员 / `4` 所有者）
 - 其余字段：该功能的专属配置
 
 插件更新后重载，会**自动把新增配置项补进现有 iridium.yml**，不会丢失已有设置。
@@ -242,7 +242,7 @@ tips:
 
 ## 安全说明
 
-- 计算器：字符 + AST 白名单，不执行任意 Python；指数上限 64。
+- 计算器：字符 + AST 白名单，不执行任意 Python；指数绝对值上限 64，整数中间结果和最终结果最多 2048 位（二进制），仅接受有限实数。
 - 玩家名进入游戏命令前统一清洗为 `[A-Za-z0-9_]`（最长 32）。
 - 控制台命令会去掉换行，避免拆成多行执行。
 - MOTD 链接仅 `http(s)`。

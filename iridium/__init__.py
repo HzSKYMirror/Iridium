@@ -32,12 +32,15 @@ def on_load(server: PluginServerInterface, prev_module) -> None:
 	if server.is_server_startup():
 		tips.start_scheduler(server)
 
-	server.register_event_listener(MCDRPluginEvents.GENERAL_INFO, share.handle_info)
+	if loaded.share_enabled:
+		server.register_event_listener(MCDRPluginEvents.GENERAL_INFO, share.handle_info)
 
 	ver_hint = loaded.force_version or "auto"
 	server.logger.info(tr("version_mode", ver_hint))
 
 
 def on_unload(server: PluginServerInterface) -> None:
-	tips.stop_scheduler()
+	join_tip.cancel_pending()
+	share.cancel_pending()
+	tips.shutdown()
 	server.logger.info(tr("unloaded"))
