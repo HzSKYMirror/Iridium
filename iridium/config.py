@@ -1,5 +1,4 @@
 import json
-import shutil
 from datetime import date
 from io import StringIO
 from pathlib import Path
@@ -52,8 +51,6 @@ class Config(Serializable):
 	join_tip: bool = True
 	# 加入提示延迟（秒），避免和进服消息挤在一起
 	join_tip_delay_seconds: float = 1.5
-	# 是否发送进服 MOTD（开服天数 + 自定义行）
-	motd_enabled: bool = True
 	# 开服日期，格式 YYYY-MM-DD；默认为配置生成当天（当天算第 1 天）
 	motd_start_day: str = _today()
 	# MOTD 文本行
@@ -69,8 +66,6 @@ class Config(Serializable):
 	motd_servers: List[dict] = [
 		{"name": "lobby", "display": "大厅服", "color": "b"},
 	]
-	# 是否定时向全服输出 Tips
-	tips_enabled: bool = True
 	# Tips 输出间隔（秒），默认 5 分钟
 	tips_interval_seconds: int = 300
 	# Tips 来源: "cloud" 云端（从 url 获取并缓存）或 "local" 本地 tips.yml
@@ -99,7 +94,7 @@ def build_default_config_text() -> str:
 # 修改后执行: !!MCDR reload plugin
 # This file uses standard YAML. '#' starts a comment.
 # 每个功能块统一结构: enabled(是否启用) / permission(权限等级) / 功能配置
-# 权限: 0=控制台  1=普通玩家  2=OP/管理员；禁用功能请改各块的 enabled: false
+# MCDR 权限: 0=访客  1=用户  2=助手  3=管理员  4=所有者；禁用功能请改各块的 enabled: false
 
 # ===== 通用 =====
 # 强制指定 Minecraft 版本（如 "1.12.2"、"1.20.1"）
@@ -185,8 +180,6 @@ def apply_config(new_cfg: Config) -> None:
 	config.head_enabled = new_cfg.head_enabled
 	config.calc_enabled = new_cfg.calc_enabled
 	config.join_tip_enabled = new_cfg.join_tip_enabled
-	config.motd_enabled = new_cfg.motd_enabled
-	config.tips_enabled = new_cfg.tips_enabled
 	config.share_permission = new_cfg.share_permission
 	config.hat_permission = new_cfg.hat_permission
 	config.head_permission = new_cfg.head_permission
@@ -325,30 +318,8 @@ def _migrate_legacy_json(server: PluginServerInterface, dest: Path) -> None:
 			if not data:
 				continue
 			dest.parent.mkdir(parents=True, exist_ok=True)
-			# keep comments in default template + overlay known keys via dump
-			cfg = Config.deserialize(data)
-			overlay = {
-				"permission": cfg.permission,
-				"head_cooldown_seconds": cfg.head_cooldown_seconds,
-				"hat_cooldown_seconds": cfg.hat_cooldown_seconds,
-				"share_sound": cfg.share_sound,
-				"force_version": cfg.force_version,
-				"join_tip": cfg.join_tip,
-				"join_tip_delay_seconds": cfg.join_tip_delay_seconds,
-				"motd_enabled": cfg.motd_enabled,
-				"motd_start_day": cfg.motd_start_day,
-				"motd_lines": list(cfg.motd_lines),
-				"motd_servers": [dict(s) for s in (cfg.motd_servers or [])],
-				"tips_enabled": cfg.tips_enabled,
-				"tips_interval_seconds": cfg.tips_interval_seconds,
-				"tips_source": cfg.tips_source,
-				"tips_cache_size": cfg.tips_cache_size,
-				"tips_cloud_url": cfg.tips_cloud_url,
-				"tips_prefix": cfg.tips_prefix,
-				"tips_ignore_prefixes": list(cfg.tips_ignore_prefixes),
-			}
-			# Prefer commented default template when values match defaults is complex;
-			# dump parsed values with a short header for clarity.
+			overlay, _ = normalize_to_blocks(data)
+			Config.deserialize(config_to_flat(overlay, _today()))
 			header = (
 				"# Iridium 配置 (从旧 JSON 迁移)\n"
 				"# Migrated from legacy JSON config\n\n"
@@ -357,7 +328,7 @@ def _migrate_legacy_json(server: PluginServerInterface, dest: Path) -> None:
 			server.logger.info(f"已从旧 JSON 迁移配置: {src} -> {dest}")
 			return
 		except Exception as e:
-			server.logger.warning(f"迁移旧配置失败 {src}: {e}")
+			server.logger.warning(f"迁移旧配置失败 {src}: {type(e).__name__}")
 
 
 
@@ -392,11 +363,21 @@ _BLOCK_DEFAULTS = {
 
 # 老扁平键 -> (新块, 新字段)。老配置读取后转成新结构，不污染用户文件。
 _LEGACY_KEY_MAP = {
-	"permission": ("*", "permission"),
+	"share_enabled": ("share", "enabled"),
+	"hat_enabled": ("hat", "enabled"),
+	"head_enabled": ("head", "enabled"),
+	"calc_enabled": ("calculator", "enabled"),
+	"join_tip_enabled": ("join_tip", "enabled"),
+	"share_permission": ("share", "permission"),
+	"hat_permission": ("hat", "permission"),
+	"head_permission": ("head", "permission"),
+	"calc_permission": ("calculator", "permission"),
+	"join_tip_permission": ("join_tip", "permission"),
+	"motd_permission": ("motd", "permission"),
+	"tips_permission": ("tips", "permission"),
 	"share_sound": ("share", "sound"),
 	"hat_cooldown_seconds": ("hat", "cooldown_seconds"),
 	"head_cooldown_seconds": ("head", "cooldown_seconds"),
-	"join_tip": ("join_tip", "enabled"),
 	"join_tip_delay_seconds": ("join_tip", "delay_seconds"),
 	"motd_enabled": ("motd", "enabled"),
 	"motd_start_day": ("motd", "start_day"),
@@ -409,6 +390,7 @@ _LEGACY_KEY_MAP = {
 	"tips_cloud_url": ("tips", "cloud_url"),
 	"tips_prefix": ("tips", "prefix"),
 	"tips_ignore_prefixes": ("tips", "ignore_prefixes"),
+	"permission": ("*", "permission"),
 }
 
 
@@ -426,7 +408,12 @@ def normalize_to_blocks(data: dict) -> tuple:
 	result = {}
 	changed = False
 	for key, value in (data or {}).items():
-		if key in _BLOCK_DEFAULTS:
+		if key in _BLOCK_DEFAULTS and _is_block_mapping(value):
+			result[key] = value
+		elif key in _BLOCK_DEFAULTS and isinstance(value, bool):
+			result[key] = {"enabled": value}
+			changed = True
+		elif key == "permission":
 			result[key] = value
 		elif key in _LEGACY_KEY_MAP:
 			changed = True
@@ -448,8 +435,7 @@ def normalize_to_blocks(data: dict) -> tuple:
 					result[name] = target
 				if "permission" not in target:
 					target["permission"] = value
-			# 保留兼容字段供旧代码读取
-			result[old_key] = value
+					changed = True
 			continue
 		target = result.get(block)
 		if not _is_block_mapping(target):
@@ -499,8 +485,6 @@ def config_to_flat(data: dict, default_today: str) -> dict:
 		"head_enabled": pick("head", "enabled", True),
 		"calc_enabled": pick("calculator", "enabled", True),
 		"join_tip_enabled": pick("join_tip", "enabled", True),
-		"motd_enabled": pick("motd", "enabled", True),
-		"tips_enabled": pick("tips", "enabled", True),
 		"share_permission": pick("share", "permission", perm_default),
 		"hat_permission": pick("hat", "permission", perm_default),
 		"head_permission": pick("head", "permission", perm_default),
@@ -514,7 +498,7 @@ def config_to_flat(data: dict, default_today: str) -> dict:
 		"join_tip": pick("join_tip", "enabled", True),
 		"join_tip_delay_seconds": pick("join_tip", "delay_seconds", 1.5),
 		"motd_enabled": pick("motd", "enabled", True),
-		"motd_start_day": pick("motd", "start_day", default_today),
+		"motd_start_day": str(pick("motd", "start_day", default_today)),
 		"motd_lines": list(pick("motd", "lines", []) or []),
 		"motd_servers": list(pick("motd", "servers", []) or []),
 		"tips_enabled": pick("tips", "enabled", True),
@@ -601,11 +585,15 @@ def load_config(server: PluginServerInterface) -> Config:
 			raise ValueError("YAML root must be a mapping")
 
 		block_data, changed = normalize_to_blocks(data)
+		cfg = Config.deserialize(config_to_flat(block_data, _today()))
 		if changed:
 			_write_normalized(path, block_data, server, raw)
-		flat = config_to_flat(block_data, _today())
 		server.logger.info(f"配置已加载: {path}")
-		return Config.deserialize(flat)
+		return cfg
 	except Exception as e:
-		server.logger.error(f"读取/解析 YAML 配置失败 {path}: {e}，使用默认值")
-		return Config()
+		server.logger.error(f"读取/解析 YAML 配置失败 {path} ({type(e).__name__})，已禁用功能")
+		return Config.deserialize({
+			"share_enabled": False, "hat_enabled": False, "head_enabled": False,
+			"calc_enabled": False, "join_tip_enabled": False, "join_tip": False,
+			"motd_enabled": False, "tips_enabled": False,
+		})

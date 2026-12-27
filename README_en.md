@@ -22,7 +22,7 @@ MCDReforged plugin: item share / wear on head / player head / calculator / join 
 | `!!head [player]` | Get **one** player head (default: yourself), cooldown `head.cooldown_seconds` (default 60s) |
 | `!!c <expression>` | In-game calculator: `+ - * / // % ** ^` |
 | Join MOTD | Uptime days, custom lines, clickable links, `§` colors |
-| Join tips | Command list; click fills chat |
+| Join tips | Click to fill chat with an enabled command the player has permission to use |
 | `!!tips` / `!!tips now` | Show scheduled-tips status / broadcast one now (permission 2) |
 | Scheduled tips | Broadcast a tip on a timer, from local `tips.yml` or a cloud API |
 
@@ -79,7 +79,7 @@ Path: `config/iridium/iridium.yml` (YAML with `#` comments; auto-created on firs
 Config is grouped **by feature**. Each block has a consistent structure:
 
 - `enabled`: enable/disable this feature (disabled features do not register commands/listeners)
-- `permission`: permission level required by this feature (`0` console / `1` player / `2` OP)
+- `permission`: permission level required by this feature (`0` guest / `1` user / `2` helper / `3` admin / `4` owner)
 - remaining fields: feature-specific settings
 
 On plugin updates, newly added config keys are **automatically written into the existing iridium.yml** without losing your values.
@@ -211,7 +211,7 @@ tips:
 
 ## Security
 
-- Calculator: AST whitelist, no arbitrary Python
+- The calculator accepts finite real numbers and limits absolute exponents to 64 and integer results to 2048 bits.
 - Player names sanitized to `[A-Za-z0-9_]` before game commands
 - Newlines stripped from console commands
 - MOTD links limited to `http(s)` only

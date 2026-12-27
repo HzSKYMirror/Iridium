@@ -18,7 +18,7 @@ from mcdreforged.api.all import *
 
 from iridium.config import config, _load_yaml_text
 from iridium.join_tip import parse_colored_pieces
-from iridium.utils import check_permission
+from iridium.utils import check_permission, online_player_names
 from iridium.version_util import tr
 
 TIPS_FILE_NAME = "tips.yml"
@@ -32,8 +32,6 @@ DEFAULT_CLOUD_URL = (
 _PER_REQUEST_LIMIT = 20
 # 云端请求超时（秒）
 _HTTP_TIMEOUT = 15.0
-# 等待缓存就绪的最长时间（秒）
-_READY_WAIT = 90.0
 
 # 内置兜底 Tips（本地文件缺失且云端失败时使用）
 _DEFAULT_TIPS: List[str] = [
@@ -49,6 +47,7 @@ _tips: List[str] = []
 _ready = threading.Event()
 _scheduler_thread: Optional[threading.Thread] = None
 _stop_event = threading.Event()
+_unloaded = threading.Event()
 _state_lock = threading.Lock()
 
 
@@ -165,7 +164,7 @@ def _http_get_json(url: str):
 	return json.loads(raw.decode("utf-8"))
 
 
-def fetch_cloud_tips(base_url: str, count: int, logger=None) -> List[str]:
+def fetch_cloud_tips(base_url: str, count: int, logger=None, stop: Optional[threading.Event] = None) -> List[str]:
 	"""请求云端 Tips 并缓存 count 条。
 
 	接口单次返回有上限，因此会在加载时多次请求以凑满 count（去重）。
@@ -181,14 +180,14 @@ def fetch_cloud_tips(base_url: str, count: int, logger=None) -> List[str]:
 	max_attempts = min(15, max(1, (count + _PER_REQUEST_LIMIT - 1) // _PER_REQUEST_LIMIT + 3))
 	for attempt in range(max_attempts):
 		remaining = count - len(tips)
-		if remaining <= 0:
+		if remaining <= 0 or (stop is not None and stop.is_set()):
 			break
 		url = _build_cloud_url(base_url, remaining)
 		try:
 			data = _http_get_json(url)
 		except Exception as e:
 			if logger is not None:
-				logger.warning(f"云端 Tips 请求失败(第 {attempt + 1} 次): {e}")
+				logger.warning(f"云端 Tips 请求失败(第 {attempt + 1} 次): {type(e).__name__}")
 			break
 		batch = _extract_sentences(data)
 		if not batch:
@@ -216,16 +215,6 @@ def _render_tip(prefix: str, content: str) -> RTextList:
 	return RTextList(*parts)
 
 
-def _online_player_names() -> Optional[List[str]]:
-	"""通过 OnlinePlayerAPI 获取在线玩家名；API 不可用时返回 None。"""
-	try:
-		import online_player_api
-
-		return list(online_player_api.get_player_list())
-	except Exception:
-		return None
-
-
 def _count_real_players(names: List[str], ignore_prefixes: List[str]) -> int:
 	"""统计“真实在线玩家”数量，忽略名称命中给定前缀（默认 bot 开头）的玩家。"""
 	prefixes = [str(p).lower() for p in (ignore_prefixes or []) if str(p)]
@@ -240,7 +229,7 @@ def _count_real_players(names: List[str], ignore_prefixes: List[str]) -> int:
 
 def _has_players(server: PluginServerInterface) -> bool:
 	"""是否存在至少一个真实在线玩家（用 OnlinePlayerAPI，忽略 bot；不可用时退回人数）。"""
-	names = _online_player_names()
+	names = online_player_names(server)
 	if names is not None:
 		return _count_real_players(names, config.tips_ignore_prefixes) > 0
 	try:
@@ -279,25 +268,27 @@ def _interval_seconds() -> float:
 	return float(v)
 
 
-def _loop(server: PluginServerInterface) -> None:
+def _loop(server: PluginServerInterface, stop: threading.Event) -> None:
 	interval = _interval_seconds()
-	_ready.wait(timeout=_READY_WAIT)
-	while not _stop_event.is_set():
+	while not _ready.is_set():
+		if stop.wait(0.1):
+			return
+	while not stop.is_set():
 		broadcast_current(server)
-		if _stop_event.wait(interval):
+		if stop.wait(interval):
 			break
 
 
 def start_scheduler(server: PluginServerInterface) -> None:
-	global _scheduler_thread
-	if not config.tips_enabled:
+	global _scheduler_thread, _stop_event
+	if not config.tips_enabled or _unloaded.is_set():
 		return
 	with _state_lock:
 		if _scheduler_thread is not None and _scheduler_thread.is_alive():
 			return
-		_stop_event.clear()
+		_stop_event = threading.Event()
 		_scheduler_thread = threading.Thread(
-			target=_loop, args=(server,), name="Iridium-Tips", daemon=True
+			target=_loop, args=(server, _stop_event), name="Iridium-Tips", daemon=True
 		)
 		_scheduler_thread.start()
 	server.logger.info(tr("tips_scheduler_started", config.tips_interval_seconds))
@@ -305,18 +296,26 @@ def start_scheduler(server: PluginServerInterface) -> None:
 
 def stop_scheduler() -> None:
 	global _scheduler_thread
-	_stop_event.set()
-	th = _scheduler_thread
-	_scheduler_thread = None
-	if th is not None and th.is_alive():
-		th.join(timeout=5)
+	with _state_lock:
+		_stop_event.set()
+		th = _scheduler_thread
+		_scheduler_thread = None
+	if th is not None and th is not threading.current_thread():
+		th.join(timeout=1)
+
+
+def shutdown() -> None:
+	_unloaded.set()
+	stop_scheduler()
 
 
 # ================= 加载准备 =================
-def _load_cloud(server: PluginServerInterface) -> None:
+def _load_cloud(server: PluginServerInterface, unloaded: threading.Event) -> None:
 	global _tips
 	try:
-		tips = fetch_cloud_tips(config.tips_cloud_url, config.tips_cache_size, server.logger)
+		tips = fetch_cloud_tips(config.tips_cloud_url, config.tips_cache_size, server.logger, unloaded)
+		if unloaded.is_set():
+			return
 		if not tips:
 			local = load_local_tips(server)
 			if local:
@@ -329,16 +328,19 @@ def _load_cloud(server: PluginServerInterface) -> None:
 			_tips = tips
 		server.logger.info(tr("tips_cloud_loaded", len(tips)))
 	except Exception as e:
-		server.logger.error(f"加载云端 Tips 失败: {e}")
+		server.logger.error(f"加载云端 Tips 失败: {type(e).__name__}")
 		with _state_lock:
 			_tips = list(_DEFAULT_TIPS)
 	finally:
-		_ready.set()
+		if not unloaded.is_set():
+			_ready.set()
 
 
 def prepare(server: PluginServerInterface) -> None:
 	"""插件加载时调用：生成本地文件并按来源准备缓存。"""
-	global _tips
+	global _tips, _unloaded
+	_unloaded.set()
+	_unloaded = threading.Event()
 	_ready.clear()
 	with _state_lock:
 		_tips = []
@@ -358,7 +360,7 @@ def prepare(server: PluginServerInterface) -> None:
 
 	# 云端：后台加载，避免阻塞插件加载；加载完成前调度线程会等待
 	loader = threading.Thread(
-		target=_load_cloud, args=(server,), name="Iridium-Tips-Loader", daemon=True
+		target=_load_cloud, args=(server, _unloaded), name="Iridium-Tips-Loader", daemon=True
 	)
 	loader.start()
 
@@ -413,4 +415,4 @@ def register(server: PluginServerInterface) -> None:
 	builder.command("!!tips", lambda src: _cmd_status(server, src))
 	builder.command("!!tips now", lambda src: _cmd_now(server, src))
 	builder.register(server)
-	server.register_help_message("!!tips", tr("tips_help"))
+	server.register_help_message("!!tips", tr("tips_help"), permission=config.tips_permission)

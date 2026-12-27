@@ -1,4 +1,5 @@
 import ast
+import math
 import operator
 import re
 from typing import Any, Union
@@ -27,6 +28,7 @@ _UNARY_OPS = {
 
 MAX_EXPR_LEN = 200
 MAX_POW = 64
+MAX_BITS = 2048
 
 
 class CalcError(Exception):
@@ -45,9 +47,20 @@ def _eval_node(node: ast.AST) -> Any:
 		left = _eval_node(node.left)
 		right = _eval_node(node.right)
 		if isinstance(node.op, ast.Pow):
-			if isinstance(right, (int, float)) and abs(right) > MAX_POW:
+			if abs(right) > MAX_POW:
 				raise CalcError("power too large")
-		return _BIN_OPS[type(node.op)](left, right)
+			if isinstance(left, int) and (left.bit_length() - 1) * right >= MAX_BITS:
+				raise CalcError("result too large")
+		try:
+			result = _BIN_OPS[type(node.op)](left, right)
+		except OverflowError as e:
+			raise CalcError("result too large") from e
+		if isinstance(result, int):
+			if result.bit_length() > MAX_BITS:
+				raise CalcError("result too large")
+		elif not isinstance(result, float) or not math.isfinite(result):
+			raise CalcError("expected a finite real number")
+		return result
 	raise CalcError("unsupported expression")
 
 
@@ -113,4 +126,4 @@ def register(server: PluginServerInterface) -> None:
 	builder.command("!!c <expression>", lambda src, ctx: do_calc(server, src, ctx))
 	builder.arg("expression", GreedyText)
 	builder.register(server)
-	server.register_help_message("!!c <expression>", tr("calc_help"))
+	server.register_help_message("!!c <expression>", tr("calc_help"), permission=config.calc_permission)

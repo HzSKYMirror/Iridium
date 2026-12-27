@@ -7,6 +7,9 @@ from iridium.config import config
 from iridium.utils import (
 	check_cooldown,
 	check_permission,
+	extract_compound,
+	is_air as _is_air,
+	item_id,
 	looks_like_item_snbt,
 	mark_cooldown,
 	parse_selected_item,
@@ -14,18 +17,11 @@ from iridium.utils import (
 	rcon_query,
 	safe_execute,
 	sanitize_name,
+	snbt_entries,
+	snbt_fields,
 	strip_data_prefix,
 )
 from iridium.version_util import is_at_least, require_version, tr
-
-AIR_RE = re.compile(r'id\s*:\s*"(minecraft:)?air"')
-
-
-def _is_air(snbt: Optional[str]) -> bool:
-	if snbt is None:
-		return True
-	stripped = snbt.strip()
-	return stripped in ("{}", "", "[]") or bool(AIR_RE.search(stripped))
 
 
 def _can_swap(version: Version) -> bool:
@@ -43,11 +39,10 @@ def _selected_query(player: str, version: Version) -> str:
 	return _entitydata_query(player)
 
 
-def _head_query(player: str, version: Version) -> str:
-	name = sanitize_name(player)
-	if is_at_least(version, "1.13"):
-		return f"data get entity {name} equipment.head"
-	return _entitydata_query(player)
+def _offhand_path(version: Version) -> str:
+	if is_at_least(version, "1.21.5"):
+		return "equipment.offhand"
+	return "Inventory[{Slot:-106b}]"
 
 
 def _head_slot(version: Version) -> str:
@@ -64,196 +59,62 @@ def _hand_slot(version: Version, hotbar_index: int = 0) -> str:
 	return f"slot.hotbar.{hotbar_index}"
 
 
-def _extract_selected_slot(payload: str) -> int:
-	body = strip_data_prefix(payload)
-	m = re.search(r"SelectedItemSlot\s*:\s*(\d+)", body)
-	return int(m.group(1)) if m else 0
-
-
 def _extract_head_item(payload: str, version: Version) -> Optional[str]:
 	body = strip_data_prefix(payload)
-	if not body or not looks_like_item_snbt(body):
-		return None
-	if is_at_least(version, "1.13"):
-		body = body.strip()
-		if _is_air(body):
-			return None
-		return body
-	m = re.search(r"Inventory\s*:", body)
-	if m is None:
-		return None
-	i = m.end()
-	while i < len(body) and body[i].isspace():
-		i += 1
-	if i >= len(body) or body[i] != "[":
-		return None
-	depth = 0
-	inv = ""
-	for j in range(i, len(body)):
-		if body[j] == "[":
-			depth += 1
-		elif body[j] == "]":
-			depth -= 1
-			if depth == 0:
-				inv = body[i : j + 1]
-				break
-	if not inv:
-		return None
-	for sm in re.finditer(r"\{(?:[^{}]|\{[^{}]*\})*\}", inv):
-		if re.search(r"Slot\s*:\s*103b?", sm.group(0)):
-			item = sm.group(0)
-			return None if _is_air(item) else item
-	return None
-
-
-def _split_snbt_compound(snbt: str, key: str) -> Optional[str]:
-	m = re.search(rf"(?:^|[{{,\s]){re.escape(key)}\s*:\s*(\{{)", snbt)
-	if m is None:
-		return None
-	start = m.start(1)
-	depth = 0
-	for i in range(start, len(snbt)):
-		if snbt[i] == "{":
-			depth += 1
-		elif snbt[i] == "}":
-			depth -= 1
-			if depth == 0:
-				return snbt[start : i + 1]
+	if is_at_least(version, "1.13") and not body.startswith("["):
+		return None if _is_air(body) else body
+	inventory = body if body.startswith("[") else extract_compound(body, "Inventory")
+	entries = snbt_entries(inventory or "")
+	if entries is None or not inventory.startswith("["):
+		raise ValueError("invalid inventory")
+	for entry in entries:
+		slot = extract_compound(entry, "Slot")
+		if slot is None or not re.fullmatch(r"-?\d+[bB]?", slot):
+			raise ValueError("missing slot")
+		if slot.rstrip("bB") == "103":
+			if not looks_like_item_snbt(entry):
+				raise ValueError("invalid helmet")
+			return None if _is_air(entry) else entry
 	return None
 
 
 def _components_to_command_inner(components_compound: str) -> str:
-	"""
-	Convert a data-get components compound into item-command component list form.
-
-	data get (1.20.5+):  components:{"minecraft:custom_name":{...}, "minecraft:damage":1}
-	item replace form:   minecraft:item[minecraft:custom_name={...},minecraft:damage=1]
-	"""
-	inner = components_compound.strip()[1:-1].strip()
-	if not inner:
-		return ""
-	# Top-level key:value pairs. Values may be compounds/lists/scalars.
-	parts = []
-	i = 0
-	n = len(inner)
-	while i < n:
-		while i < n and inner[i] in ", \t\n":
-			i += 1
-		if i >= n:
-			break
-		# key
-		key_m = re.match(r'"([^"]+)"', inner[i:])
-		if key_m is None:
-			key_m = re.match(r"([A-Za-z0-9_.:\-]+)", inner[i:])
-			if key_m is None:
-				i += 1
-				continue
-		key = key_m.group(1)
-		i += key_m.end()
-		while i < n and inner[i].isspace():
-			i += 1
-		if i >= n or inner[i] != ":":
-			continue
-		i += 1
-		while i < n and inner[i].isspace():
-			i += 1
-		# value
-		if i >= n:
-			break
-		if inner[i] == "{":
-			depth = 0
-			start = i
-			while i < n:
-				if inner[i] == "{":
-					depth += 1
-				elif inner[i] == "}":
-					depth -= 1
-					if depth == 0:
-						i += 1
-						break
-				i += 1
-			value = inner[start:i]
-		elif inner[i] == "[":
-			depth = 0
-			start = i
-			while i < n:
-				if inner[i] == "[":
-					depth += 1
-				elif inner[i] == "]":
-					depth -= 1
-					if depth == 0:
-						i += 1
-						break
-				i += 1
-			value = inner[start:i]
-		elif inner[i] == '"':
-			start = i
-			i += 1
-			while i < n:
-				if inner[i] == "\\":
-					i += 2
-					continue
-				if inner[i] == '"':
-					i += 1
-					break
-				i += 1
-			value = inner[start:i]
-		else:
-			start = i
-			while i < n and inner[i] not in ",":
-				i += 1
-			value = inner[start:i].strip()
-		parts.append(f"{key}={value}")
-	return ", ".join(parts)
+	return ", ".join(f"{key}={value}" for key, value in snbt_fields(components_compound).items())
 
 
-def _item_to_command_form(snbt: str, version: Version) -> Tuple[str, Optional[int]]:
-	id_m = re.search(r'id\s*:\s*"([^"]+)"', snbt)
-	if id_m is None:
-		return "minecraft:air", 1
-	item_id = id_m.group(1)
-	cnt: Optional[int] = None
+def _item_to_command_form(snbt: str, version: Version) -> Tuple[str, int]:
+	name = item_id(snbt)
+	if name is None:
+		raise ValueError("invalid item")
+	fields = snbt_fields(snbt)
 	if is_at_least(version, "1.20.5"):
-		c_m = re.search(r"\bcount\s*:\s*(\d+)", snbt)
-		cnt = int(c_m.group(1)) if c_m else 1
-		comps = _split_snbt_compound(snbt, "components")
-		if comps and comps != "{}":
-			inner = _components_to_command_inner(comps)
-			if inner:
-				return f"{item_id}[{inner}]", cnt
-		return item_id, cnt
-
-	c_m = re.search(r"Count\s*:\s*(\d+)", snbt)
-	cnt = int(c_m.group(1)) if c_m else 1
-	tag = _split_snbt_compound(snbt, "tag")
-	if tag and tag != "{}":
-		return f"{item_id}{tag}", cnt
-	return item_id, cnt
+		inner = _components_to_command_inner(fields.get("components", ""))
+		return (f"{name}[{inner}]" if inner else name), int(fields.get("count", "1"))
+	tag = fields.get("tag", "")
+	count = int(fields.get("Count", "1").rstrip("bB"))
+	return name + (tag if tag != "{}" else ""), count
 
 
 def _replace_with(player: str, slot: str, item_snbt: str, version: Version) -> str:
 	name = sanitize_name(player)
-	part, count = _item_to_command_form(item_snbt, version)
-	if part.endswith(":air") or part == "air":
-		part = "air"
-		count = None
-	if is_at_least(version, "1.17"):
-		cmd = f"item replace entity {name} {slot} with {part}"
-		if count is not None and count != 1:
-			cmd += f" {count}"
-		return cmd
+	if item_snbt == "minecraft:air":
+		part, count = "air", 1
+	else:
+		part, count = _item_to_command_form(item_snbt, version)
+	if not is_at_least(version, "1.13"):
+		# Before flattening, count and data value precede the optional tag.
+		base, _, tag = part.partition("{")
+		damage = int((extract_compound(item_snbt, "Damage") or "0").rstrip("sS"))
+		cmd = f"replaceitem entity {name} {slot} {base} {count} {damage}"
+		return cmd + " {" + tag if tag else cmd
 	cmd = f"replaceitem entity {name} {slot} {part}"
-	if count is not None and count != 1:
-		cmd += f" {count}"
-	return cmd
+	return f"{cmd} {count}" if count != 1 else cmd
 
 
 def _extract_item_payload(payload: str, version: Version) -> Optional[str]:
 	body = strip_data_prefix(payload)
-	if not looks_like_item_snbt(body):
-		return None
 	if is_at_least(version, "1.13"):
-		return body.strip()
+		return body if looks_like_item_snbt(body) else None
 	return parse_selected_item(body)
 
 
@@ -272,12 +133,18 @@ def _do_swap(server: PluginServerInterface, src: CommandSource, player: str, ver
 			src.reply(RText(tr("hand_is_empty"), RColor.red))
 			return False
 
-		off_raw = rcon_query(server, f"data get entity {name} weapon.offhand")
-		off = None
-		if off_raw is not None:
-			off = _extract_item_payload(off_raw, version)
-		if off and not _is_air(off):
-			src.reply(RText(tr("hat_offhand_busy"), RColor.red))
+		# A missing NBT path and an RCON error both lack an item. Require a positive
+		# response from the server conditional before touching the offhand buffer.
+		path = _offhand_path(version)
+		# Check both layouts so an incorrect force_version cannot bypass the guard.
+		check = rcon_query(server, (
+			f"execute unless data entity {name} Inventory[{{Slot:-106b}}] "
+			f"unless data entity {name} equipment.offhand run data get entity {name} SelectedItemSlot"
+		))
+		if not check or not re.fullmatch(r"[0-8]", strip_data_prefix(check)):
+			off = rcon_query(server, f"data get entity {name} {path}") if check is not None else None
+			busy = off and not _is_air(strip_data_prefix(off))
+			src.reply(RText(tr("hat_offhand_busy" if busy else "hat_query_failed"), RColor.red))
 			return False
 
 		# 1) save head -> offhand  2) hand -> head  3) offhand -> hand  4) clear offhand
@@ -297,24 +164,36 @@ def _do_swap(server: PluginServerInterface, src: CommandSource, player: str, ver
 		src.reply(RText(tr("hat_success"), RColor.green))
 		return True
 
-	# 1.8–1.16: rebuild via parsed SNBT
-	dump = rcon_query(server, _entitydata_query(player))
-	if dump is None:
+	# 1.13 removed entitydata. Query the selected stack and inventory separately.
+	dump = rcon_query(server, _selected_query(player, version))
+	if not dump:
 		src.reply(RText(tr("hat_query_failed"), RColor.red))
 		return False
-	hotbar_index = _extract_selected_slot(dump)
-	hand_slot = _hand_slot(version, hotbar_index)
 	hand = _extract_item_payload(dump, version)
-	if hand is None or _is_air(hand):
+	if _is_air(hand):
 		src.reply(RText(tr("hand_is_empty"), RColor.red))
 		return False
-	head = _extract_head_item(dump, version)
-
-	safe_execute(server, _replace_with(player, head_slot, hand, version))
-	if head and not _is_air(head):
-		safe_execute(server, _replace_with(player, hand_slot, head, version))
-	else:
-		safe_execute(server, _replace_with(player, hand_slot, "minecraft:air", version))
+	inventory = dump
+	if is_at_least(version, "1.13"):
+		inventory = rcon_query(server, f"data get entity {name} Inventory")
+		if not inventory or not strip_data_prefix(inventory).startswith("["):
+			src.reply(RText(tr("hat_query_failed"), RColor.red))
+			return False
+	try:
+		head = _extract_head_item(inventory, version)
+		index = 0
+		if not is_at_least(version, "1.9"):
+			index = int(extract_compound(strip_data_prefix(dump), "SelectedItemSlot") or "-1")
+			if not 0 <= index <= 8:
+				raise ValueError("invalid hotbar slot")
+		hand_slot = _hand_slot(version, index)
+		to_head = _replace_with(player, head_slot, hand, version)
+		to_hand = _replace_with(player, hand_slot, head or "minecraft:air", version)
+	except ValueError:
+		src.reply(RText(tr("hat_query_failed"), RColor.red))
+		return False
+	safe_execute(server, to_head)
+	safe_execute(server, to_hand)
 
 	src.reply(RText(tr("hat_success"), RColor.green))
 	return True
@@ -347,4 +226,4 @@ def register(server: PluginServerInterface) -> None:
 	if not config.hat_enabled:
 		return
 	server.register_command(Literal("!!hat").runs(lambda src: do_hat(server, src)))
-	server.register_help_message("!!hat", tr("hat_help"))
+	server.register_help_message("!!hat", tr("hat_help"), permission=config.hat_permission)

@@ -1,4 +1,5 @@
 import json
+import math
 import re
 import threading
 import time
@@ -9,18 +10,22 @@ from mcdreforged.api.all import *
 from iridium.config import config
 from iridium.utils import (
 	check_permission,
+	is_air as _is_air,
+	item_id,
 	looks_like_item_snbt,
 	parse_selected_item,
 	require_player,
 	rcon_query,
 	safe_execute,
 	sanitize_name,
+	snbt_entries,
+	snbt_fields,
 	strip_data_prefix,
 )
 from iridium.version_util import is_at_least, require_version, tr
 
-# pending share requests: player -> (src, version, expire_ts)
-_pending: Dict[str, Tuple[CommandSource, Version, float]] = {}
+# pending share requests: player -> (src, version, expire_ts, timer)
+_pending: Dict[str, Tuple[CommandSource, Version, float, threading.Timer]] = {}
 _pending_lock = threading.Lock()
 
 PENDING_TTL = 5.0
@@ -47,44 +52,34 @@ def _query_command(player: str, version: Version) -> str:
 def _sound_command(player: str, version: Version) -> str:
 	name = sanitize_name(player)
 	# Play at the player so @a nearby can hear; default command origin is often too far
+	if is_at_least(version, "1.13"):
+		return f"execute at {name} run playsound minecraft:entity.arrow.hit_player master @a ~ ~ ~ 64 1"
 	if is_at_least(version, "1.9"):
-		return (
-			f"execute at {name} run playsound minecraft:entity.arrow.hit_player "
-			f"master @a ~ ~ ~ 64 1"
-		)
-	return f"execute at {name} run playsound random.successful_hit @a ~ ~ ~ 64 1"
-
-
-def _is_air(snbt: Optional[str]) -> bool:
-	if snbt is None:
-		return True
-	stripped = snbt.strip()
-	return stripped in ("{}", "", "[]") or bool(
-		re.search(r'id\s*:\s*"(minecraft:)?air"', stripped)
-	)
-
-
-def _json_str(value: str) -> str:
-	return json.dumps(value, ensure_ascii=False)[1:-1]
+		return f"execute {name} ~ ~ ~ playsound minecraft:entity.arrow.hit_player master @a ~ ~ ~ 64 1"
+	return f"execute {name} ~ ~ ~ playsound random.successful_hit @a ~ ~ ~ 64 1"
 
 
 def _item_id(item_snbt: str) -> str:
-	m = re.search(r'id\s*:\s*"([^"]+)"', item_snbt)
-	return m.group(1) if m else "?"
+	return item_id(item_snbt) or "?"
+
+
+def _unquote(value: str) -> str:
+	if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+		return value[1:-1].replace("\\" + value[0], value[0]).replace("\\\\", "\\")
+	return value
 
 
 def _extract_custom_name(item_snbt: str) -> Optional[str]:
-	"""Only names stored in NBT (player rename / anvil). Registry names are not here."""
-	m = re.search(r'"text"\s*:\s*"([^"]+)"', item_snbt)
-	if m and m.group(1).strip():
-		return _strip_mc_codes(m.group(1).strip())
-	m = re.search(r'["\']?(?:Name|custom_name)["\']?\s*:\s*"([^"]+)"', item_snbt)
-	if m and m.group(1).strip():
-		return _strip_mc_codes(m.group(1).strip())
-	m = re.search(r"['\"]?(?:Name|custom_name)['\"]?\s*:\s*'([^']+)'", item_snbt)
-	if m and m.group(1).strip():
-		return _strip_mc_codes(m.group(1).strip())
-	return None
+	fields = snbt_fields(item_snbt)
+	components = snbt_fields(fields.get("components", ""))
+	display = snbt_fields(snbt_fields(fields.get("tag", "")).get("display", ""))
+	value = components.get("minecraft:custom_name") or components.get("custom_name") or display.get("Name")
+	if not value:
+		return None
+	name = _unquote(value)
+	if name.startswith("{"):
+		name = _unquote(snbt_fields(name).get("text", ""))
+	return _strip_mc_codes(name).strip() or None
 
 
 def _humanize_id(item_id: str) -> str:
@@ -107,16 +102,32 @@ def _translate_key(item_id: str) -> str:
 
 
 def _display_json(item_snbt: str) -> str:
-	"""JSON text component: custom name if any, else client translate + humanized fallback."""
 	custom = _extract_custom_name(item_snbt)
 	if custom:
-		return '{"text":"' + _json_str(custom) + '"}'
-	item_id = _item_id(item_snbt)
-	key = _translate_key(item_id)
-	pretty = _humanize_id(item_id)
-	return (
-		'{"translate":"' + _json_str(key) + '","fallback":"' + _json_str(pretty) + '"}'
-	)
+		return json.dumps({"text": custom}, ensure_ascii=False)
+	name = _item_id(item_snbt)
+	return json.dumps({"translate": _translate_key(name), "fallback": _humanize_id(name)})
+
+
+def _component_value(raw: str, depth: int = 0):
+	"""Convert component SNBT to a JSON-compatible tellraw value."""
+	if depth > 32:
+		raise ValueError("nested component too deep")
+	if raw.startswith("{"):
+		return {k: _component_value(v, depth + 1) for k, v in snbt_fields(raw).items()}
+	if raw.startswith("["):
+		values = re.sub(r"^\[[BIL];", "[", raw)
+		return [_component_value(v, depth + 1) for v in snbt_entries(values) or []]
+	if re.fullmatch(r"[-+]?\d+[bBsSlL]?", raw):
+		return int(raw.rstrip("bBsSlL"))
+	if re.fullmatch(r"[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?[fFdD]?", raw):
+		value = float(raw.rstrip("fFdD"))
+		if not math.isfinite(value):
+			raise ValueError("non-finite component")
+		return value
+	if raw in ("true", "false"):
+		return raw == "true"
+	return _unquote(raw)
 
 
 def _strip_mc_codes(text: str) -> str:
@@ -124,18 +135,22 @@ def _strip_mc_codes(text: str) -> str:
 
 
 def _build_tellraw(player: str, item_snbt: str, version: Version) -> str:
-	# Truncate pathological NBT (huge books etc.) so the command stays valid
 	if len(item_snbt) > MAX_SNBT_LEN:
-		item_snbt = item_snbt[:MAX_SNBT_LEN] + "..."
-
-	if is_at_least(version, "1.21.5"):
-		hover = {"action": "show_item", "contents": item_snbt}
-	else:
-		hover = {"action": "show_item", "value": item_snbt}
-
+		# Never truncate an SNBT compound in the middle of a tag.
+		item_snbt = json.dumps({"id": _item_id(item_snbt)})
 	display = json.loads(_display_json(item_snbt))
 	display["color"] = "aqua"
-	display["hoverEvent"] = hover
+	if is_at_least(version, "1.20.5"):
+		try:
+			stack = _component_value(item_snbt)
+		except (ValueError, OverflowError):
+			stack = {"id": _item_id(item_snbt)}
+		if is_at_least(version, "1.21.5"):
+			display["hover_event"] = {"action": "show_item", **stack}
+		else:
+			display["hoverEvent"] = {"action": "show_item", "contents": stack}
+	else:
+		display["hoverEvent"] = {"action": "show_item", "value": item_snbt}
 
 	payload = [
 		{"text": "[Iridium] ", "color": "gray"},
@@ -153,7 +168,7 @@ def _send_share(
 	item_snbt: str,
 	version: Version,
 ) -> bool:
-	if _is_air(item_snbt) or not looks_like_item_snbt(item_snbt):
+	if _is_air(item_snbt):
 		src.reply(RText(tr("hand_is_empty"), RColor.red))
 		return False
 	safe_execute(server, _build_tellraw(player, item_snbt, version))
@@ -172,18 +187,16 @@ def _extract_item(payload: str, version: Version) -> Optional[str]:
 	if not payload:
 		return None
 	body = strip_data_prefix(payload)
-	if not looks_like_item_snbt(body):
-		return None
 	if is_at_least(version, "1.13"):
-		return body.strip()
+		return body if looks_like_item_snbt(body) else None
 	return parse_selected_item(body)
 
 
-def _purge_expired_pending() -> None:
-	now = time.time()
-	expired = [p for p, (_, _, exp) in _pending.items() if now >= exp]
-	for p in expired:
-		_pending.pop(p, None)
+def cancel_pending() -> None:
+	with _pending_lock:
+		for _, _, _, timer in _pending.values():
+			timer.cancel()
+		_pending.clear()
 
 
 def do_share(server: PluginServerInterface, src: CommandSource) -> None:
@@ -209,30 +222,27 @@ def do_share(server: PluginServerInterface, src: CommandSource) -> None:
 		_send_share(server, src, player, item, version)
 		return
 
-	with _pending_lock:
-		_purge_expired_pending()
-		_pending[player] = (src, version, time.time() + PENDING_TTL)
-	safe_execute(server, query)
-
-	# If the console never answers (empty hand / command error), tell the player
 	def _timeout_notice() -> None:
 		with _pending_lock:
 			pending = _pending.get(player)
-			if pending is None:
+			if pending is None or pending[3] is not timer:
 				return
-			src2, _ver, expire = pending
-			if time.time() < expire:
-				return
-			_pending.pop(player, None)
-		src2.reply(RText(tr("share_timeout"), RColor.red))
+			del _pending[player]
+		src.reply(RText(tr("share_timeout"), RColor.red))
 
-	timer = threading.Timer(PENDING_TTL + 0.1, _timeout_notice)
+	timer = threading.Timer(PENDING_TTL, _timeout_notice)
 	timer.daemon = True
+	with _pending_lock:
+		previous = _pending.get(player)
+		if previous is not None:
+			previous[3].cancel()
+		_pending[player] = (src, version, time.monotonic() + PENDING_TTL, timer)
 	timer.start()
+	safe_execute(server, query)
 
 
 def handle_info(server: PluginServerInterface, info: Info) -> None:
-	if info.is_player:
+	if info.is_player or not info.content:
 		return
 	match = PLAYER_DATA_RE.match(info.content)
 	if match is None:
@@ -242,8 +252,9 @@ def handle_info(server: PluginServerInterface, info: Info) -> None:
 		pending = _pending.pop(name, None)
 	if pending is None:
 		return
-	src, version, expire = pending
-	if time.time() >= expire:
+	src, version, expire, timer = pending
+	timer.cancel()
+	if time.monotonic() >= expire:
 		src.reply(RText(tr("share_timeout"), RColor.red))
 		return
 	item = _extract_item(match.group(0), version)
@@ -257,4 +268,4 @@ def register(server: PluginServerInterface) -> None:
 	if not config.share_enabled:
 		return
 	server.register_command(Literal("!!share").runs(lambda src: do_share(server, src)))
-	server.register_help_message("!!share", tr("share_help"))
+	server.register_help_message("!!share", tr("share_help"), permission=config.share_permission)

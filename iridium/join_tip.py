@@ -6,11 +6,13 @@ from typing import List, Optional, Tuple
 from mcdreforged.api.all import *
 
 from iridium.config import config
-from iridium.utils import sanitize_name
+from iridium.utils import online_player_names, sanitize_name
 from iridium.version_util import tr
 
 SERVER_NAME_RE = re.compile(r"[^A-Za-z0-9_-]")
 MAX_SERVER_NAME_LEN = 32
+_timers = {}
+_timer_lock = threading.Lock()
 
 _COLOR_MAP = {
 	"0": RColor.black,
@@ -54,6 +56,9 @@ def server_days() -> Optional[int]:
 
 
 def online_hint(server: ServerInterface) -> str:
+	names = online_player_names(server)
+	if names is not None:
+		return str(len(names))
 	try:
 		info = server.get_server_information()
 		if info is not None and getattr(info, "player_count", None) is not None:
@@ -72,7 +77,7 @@ def replace_placeholders(line: str, player: str, server: ServerInterface) -> str
 		line.replace("{player}", safe_player)
 		.replace("{days}", days_text)
 		.replace("{day}", days_text)
-		.replace("{online}", online_hint(server))
+		.replace("{online}", online_hint(server) if "{online}" in line else "")
 	)
 
 
@@ -242,29 +247,35 @@ def command_line(cmd: str, desc: str) -> List[RText]:
 	]
 
 
-def build_command_tip() -> RTextList:
+def build_command_tip(permission: int) -> Optional[RTextList]:
 	parts: List[RText] = [
 		RText("[Iridium] ", RColor.gray),
 		RText(tr("join_tip_header"), RColor.gold),
 	]
-	for cmd, desc in (
-		("!!share", tr("share_help")),
-		("!!hat", tr("hat_help")),
-		("!!head", tr("head_help_short")),
-		("!!c 1+1", tr("calc_help")),
+	for cmd, key, enabled, required in (
+		("!!share", "share_help", config.share_enabled, config.share_permission),
+		("!!hat", "hat_help", config.hat_enabled, config.hat_permission),
+		("!!head", "head_help_short", config.head_enabled, config.head_permission),
+		("!!c 1+1", "calc_help", config.calc_enabled, config.calc_permission),
 	):
+		if not enabled or permission < required:
+			continue
 		parts.append(RText("\n"))
-		parts.extend(command_line(cmd, desc))
-	return RTextList(*parts)
+		parts.extend(command_line(cmd, tr(key)))
+	return RTextList(*parts) if len(parts) > 2 else None
 
 
 def send_join_message(server: ServerInterface, player: str) -> None:
 	try:
-		motd = build_motd(player, server)
-		if motd is not None:
-			server.tell(player, motd)
-		if config.join_tip:
-			server.tell(player, build_command_tip())
+		level = server.get_permission_level(player)
+		if config.motd_enabled and level >= config.motd_permission:
+			motd = build_motd(player, server)
+			if motd is not None:
+				server.tell(player, motd)
+		if config.join_tip_enabled and config.join_tip and level >= config.join_tip_permission:
+			tip = build_command_tip(level)
+			if tip is not None:
+				server.tell(player, tip)
 	except Exception as e:
 		server.logger.debug(f"join message failed for {player}: {e}")
 
@@ -276,9 +287,36 @@ def on_player_joined(server: PluginServerInterface, player: str, info: Info) -> 
 	if delay <= 0:
 		send_join_message(server, player)
 		return
-	timer = threading.Timer(delay, lambda: send_join_message(server, player))
+
+	def deliver() -> None:
+		with _timer_lock:
+			if _timers.get(player) is not timer:
+				return
+			del _timers[player]
+		send_join_message(server, player)
+
+	timer = threading.Timer(delay, deliver)
 	timer.daemon = True
+	with _timer_lock:
+		previous = _timers.get(player)
+		if previous:
+			previous.cancel()
+		_timers[player] = timer
 	timer.start()
+
+
+def on_player_left(server: PluginServerInterface, player: str) -> None:
+	with _timer_lock:
+		timer = _timers.pop(player, None)
+		if timer:
+			timer.cancel()
+
+
+def cancel_pending() -> None:
+	with _timer_lock:
+		for timer in _timers.values():
+			timer.cancel()
+		_timers.clear()
 
 
 def register(server: PluginServerInterface) -> None:
@@ -286,3 +324,4 @@ def register(server: PluginServerInterface) -> None:
 		return
 	# MCDR event name is PLAYER_JOINED (not PLAYER_JOIN)
 	server.register_event_listener(MCDRPluginEvents.PLAYER_JOINED, on_player_joined)
+	server.register_event_listener(MCDRPluginEvents.PLAYER_LEFT, on_player_left)
