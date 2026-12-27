@@ -5,6 +5,17 @@ This file records notable changes to Iridium.
 
 ---
 
+## [26.12.25] - 2026-12-25
+
+### 修复 / Fixed
+
+- 修复主副手及头部物品读取和交换，副手状态无法确认时取消操作。
+- 修复新版物品悬停展示、复杂 NBT 解析、进服权限和在线人数显示。
+- 限制计算器超大结果，修复配置迁移及重载后定时任务残留。
+- Fixed offhand checks, version-specific item data and tooltips, join permissions, online counts, and timer cleanup. Bounded calculator results and fixed config migration.
+
+---
+
 ## [26.12.18] - 2026-12-18
 
 ### 变更 / Changed
